@@ -1,0 +1,172 @@
+{
+ "measured": "30 Dec 2026",
+ "machine": "2 CPU cores, Python 3.13.18, Spark 4.0.1",
+ "orders": 6000000,
+ "customers": 1000000,
+ "repeats": 5,
+ "report": [
+  {
+   "name": "v0_original",
+   "what": "CSV files, with the business rules written as Python functions.",
+   "seconds": 16.0,
+   "all_runs": [
+    16.92,
+    16.38,
+    15.99,
+    16.0,
+    15.91
+   ],
+   "mb_read": 514.1,
+   "mb_shuffled": 11.8,
+   "tasks": 11,
+   "join_task_rows": [
+    622026,
+    611268
+   ],
+   "join_task_ms": [
+    750,
+    505
+   ]
+  },
+  {
+   "name": "v1_builtin_functions",
+   "what": "Replace the Python functions with Spark's own.",
+   "seconds": 4.35,
+   "all_runs": [
+    4.88,
+    4.44,
+    4.35,
+    4.2,
+    4.02
+   ],
+   "mb_read": 514.1,
+   "mb_shuffled": 11.8,
+   "tasks": 11,
+   "join_task_rows": [
+    622026,
+    611268
+   ],
+   "join_task_ms": [
+    170,
+    154
+   ]
+  },
+  {
+   "name": "v2_partitioned_parquet",
+   "what": "Read Parquet split by date, so only 7 of 180 days are opened.",
+   "seconds": 1.71,
+   "all_runs": [
+    2.03,
+    1.79,
+    1.71,
+    1.62,
+    1.56
+   ],
+   "mb_read": 6.8,
+   "mb_shuffled": 11.3,
+   "tasks": 11,
+   "join_task_rows": [
+    616898,
+    616396
+   ],
+   "join_task_ms": [
+    174,
+    155
+   ]
+  },
+  {
+   "name": "v3_broadcast_join",
+   "what": "Send the two customer columns we need to every task, so orders aren't shuffled.",
+   "seconds": 1.65,
+   "all_runs": [
+    2.0,
+    1.9,
+    1.65,
+    1.59,
+    1.58
+   ],
+   "mb_read": 6.8,
+   "mb_shuffled": 0.0,
+   "tasks": 9,
+   "join_task_rows": [
+    28
+   ],
+   "join_task_ms": [
+    2
+   ]
+  }
+ ],
+ "skew": [
+  {
+   "name": "s0_skewed",
+   "what": "Both tables are shuffled by customer, so the big customer lands in one task.",
+   "seconds": 3.93,
+   "all_runs": [
+    3.97,
+    3.76,
+    3.7,
+    3.93,
+    3.95
+   ],
+   "mb_read": 66.5,
+   "mb_shuffled": 64.6,
+   "tasks": 18,
+   "join_task_rows": [
+    3986338,
+    1587525,
+    1426137
+   ],
+   "join_task_ms": [
+    1710,
+    726,
+    704
+   ]
+  },
+  {
+   "name": "s1_salted",
+   "what": "Split each customer into 8 pieces, and copy the customer row 8 times to match.",
+   "seconds": 7.28,
+   "all_runs": [
+    7.52,
+    7.28,
+    7.24,
+    7.39,
+    7.2
+   ],
+   "mb_read": 66.5,
+   "mb_shuffled": 173.0,
+   "tasks": 18,
+   "join_task_rows": [
+    5196170,
+    5190631,
+    3613199
+   ],
+   "join_task_ms": [
+    2503,
+    2476,
+    1642
+   ]
+  },
+  {
+   "name": "s2_broadcast",
+   "what": "Skip the shuffle. With no grouping by customer, there is no skew.",
+   "seconds": 2.94,
+   "all_runs": [
+    2.96,
+    2.82,
+    2.94,
+    2.95,
+    2.83
+   ],
+   "mb_read": 66.5,
+   "mb_shuffled": 0.0,
+   "tasks": 15,
+   "join_task_rows": [
+    32
+   ],
+   "join_task_ms": [
+    2
+   ]
+  }
+ ]
+}

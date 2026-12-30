@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spark Tuning Lab: one slow job, fixed step by step</title>
+<meta name="description" content="A slow PySpark job fixed one change at a time, with measured timings, including a fix that made things worse.">
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#181d26;--mute:#586273;--line:#d9dee6;--bar:#2563a8;--soft:#dfe9f5;--bad:#b3261e;--badbg:#fbeae8;--ok:#1d6b46;--okbg:#e5f3ec}
+@media(prefers-color-scheme:dark){:root{--bg:#11151c;--card:#1a2029;--ink:#e8ecf2;--mute:#a1adbd;--line:#303947;--bar:#6fa8e6;--soft:#22344a;--bad:#ff9a90;--badbg:#3b1f1d;--ok:#7fd3a8;--okbg:#17352a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:48px 24px 64px}
+h1{font-size:clamp(28px,4.6vw,42px);line-height:1.12;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:23px;line-height:1.25;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.mute{color:var(--mute)}
+a{color:inherit;text-underline-offset:3px}
+section{margin-top:52px}
+.steps{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 16px}
+button{font:inherit;font-weight:600;padding:10px 15px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,a:focus-visible,.scroll:focus-visible,pre:focus-visible{outline:3px solid var(--bar);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px}
+.now{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:baseline}
+.time{font-size:52px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.facts{font-variant-numeric:tabular-nums;color:var(--mute)}
+pre{margin:14px 0 0;padding:14px;border-radius:6px;background:var(--bg);border:1px solid var(--line);overflow-x:auto;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.row{display:grid;grid-template-columns:190px 1fr 62px;gap:14px;align-items:center;padding:7px 0}
+.track{height:18px}
+.fill{height:100%;background:var(--bar);border-radius:0 4px 4px 0;opacity:.35;min-width:2px}
+.on .fill{opacity:1}
+.on{font-weight:700}
+.row b{text-align:right;font-variant-numeric:tabular-nums}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:20px}
+.three h3{margin:0;font-size:17px}
+.three .time{font-size:34px;margin:6px 0 2px}
+.tag{display:inline-block;margin-top:10px;padding:3px 9px;border-radius:5px;font-size:14px;font-weight:600}
+.good{background:var(--okbg);color:var(--ok)}.worse{background:var(--badbg);color:var(--bad)}.base{background:var(--soft);color:var(--ink)}
+.tasks{margin-top:14px;font-size:14px;color:var(--mute)}
+.tasks div{height:10px;margin-top:5px;background:var(--bar);border-radius:0 3px 3px 0;min-width:2px}
+ul{padding-left:20px;max-width:68ch}li{margin:6px 0}
+.scroll{overflow-x:auto;margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 14px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+tr:last-child td{border-bottom:0}
+th{color:var(--mute);font-weight:600}
+@media(max-width:760px){.three{grid-template-columns:1fr}.row{grid-template-columns:1fr 62px}.row .track{grid-column:1/-1;grid-row:2}}
+@media(max-width:480px){main{padding:32px 16px 48px}.steps button{flex:1 1 100%}}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<p>A PySpark job works out a week of revenue by region from <span id="size"></span> orders. Choose a step to see each fix and what it saved.</p>
+<p class="mute">Every version returns exactly the same answer, and Spark's tuning settings were left at their defaults. <a href="https://github.com/KLSabyasachioffical/spark-tuning-lab">See the code on GitHub</a></p>
+
+<div class="steps" id="steps" role="group" aria-label="Versions of the job"></div>
+<div class="card" aria-live="polite">
+<div class="now"><div class="time" id="time"></div><div class="facts" id="facts"></div></div>
+<p id="why" style="margin:12px 0 0"></p>
+<pre id="code" tabindex="0"></pre>
+</div>
+<div id="bars" style="margin-top:20px"></div>
+
+<section>
+<h2>The textbook fix for skew made it slower</h2>
+<p>In a second job, one customer owns 40% of all orders, so one task gets far more rows than the rest. Salting is the usual advice: split the big customer into pieces.</p>
+<p>It did spread the work more evenly. But it also copied every customer row 8 times and shuffled far more data, which cost more than it saved.</p>
+<div class="three" id="skew"></div>
+<p class="mute" style="margin-top:14px">Small bars show rows handled by each task in the join. With a broadcast join there is no shuffled join to be uneven.</p>
+</section>
+
+<section>
+<h2>What I'd take from this</h2>
+<ul>
+<li>Look for Python functions first. Replacing two of them saved the most time here.</li>
+<li>Store data the way it's queried. Parquet files split by date cut the data read by 99%.</li>
+<li>Broadcasting barely changed the time of the first job on one machine. It did remove the shuffle, which matters more when data crosses a network.</li>
+<li>Measure before adding complexity. Salting can help on larger clusters with heavier skew, but not here.</li>
+</ul>
+</section>
+
+<section>
+<h2>All measurements</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="All measurements"><table id="table"></table></div>
+<p class="mute" style="margin-top:14px" id="how"></p>
+</section>
+</main>
+<script type="application/json" id="data">__RESULTS__</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i);
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const s=x=>x.toFixed(2)+'s',mb=x=>x<.1?'under 0.1 MB':x.toLocaleString('en-US')+' MB';
+const R=D.report,K=D.skew,N=['Original job','Built-in functions','Files split by date','Broadcast join'],S=['Skewed join','Salted join','Broadcast join'];
+const why=['Two business rules are plain Python functions, so Spark has to send every row out to Python and back. It also reads all 180 days of CSV files to report on 7.',
+'The same rules, written with Spark\'s own functions. Rows no longer leave Spark\'s engine.',
+'Parquet files are split into one folder per day, so Spark opens 7 folders and skips the other 173.',
+'Only two customer columns are needed, so Spark sends them to every task. Orders no longer have to be shuffled to find their customer.'];
+const code=[`@F.udf(BooleanType())
+def is_recent(day):
+    return day.isoformat() >= SINCE
+
+joined = orders.join(customers, "customer_id").filter(is_recent("order_date"))`,
+`joined = orders.join(customers, "customer_id").filter(F.col("order_date") >= SINCE)`,
+`# When saving the orders
+orders.write.partitionBy("order_date").parquet("orders_parquet")
+
+# The query stays the same
+orders = spark.read.parquet("orders_parquet")`,
+`small = F.broadcast(customers.select("customer_id", "region"))
+joined = orders.filter(F.col("order_date") >= SINCE).join(small, "customer_id")`];
+const first=R[0].seconds,last=R.at(-1).seconds,max=Math.max(...R.map(r=>r.seconds));
+$('title').textContent=`One slow Spark job, from ${Math.round(first)} seconds to under ${Math.ceil(last)}`;
+$('size').textContent=(D.orders/1e6)+' million';
+R.forEach((r,i)=>{const b=el('button',i?`${i}. ${N[i]}`:N[i]);b.onclick=()=>show(i);$('steps').append(b);
+ const w=el('div',null,'row'),t=el('div',null,'track'),f=el('div',null,'fill');f.style.width=r.seconds/max*100+'%';t.append(f);w.append(el('span',N[i]),t,el('b',s(r.seconds)));$('bars').append(w)});
+function show(i){const r=R[i];$('time').textContent=s(r.seconds);
+ $('facts').textContent=(i?`${(first/r.seconds).toFixed(1)}× faster than the original · `:'')+`${mb(r.mb_read)} read · ${mb(r.mb_shuffled)} shuffled`;
+ $('why').textContent=why[i];$('code').textContent=code[i];
+ [...$('steps').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j));[...$('bars').children].forEach((b,j)=>b.classList.toggle('on',i===j))}
+const most=Math.max(...K.flatMap(k=>k.join_task_rows));
+K.forEach((k,i)=>{const c=el('div',null,'card'),d=(k.seconds/K[0].seconds-1)*100;
+ c.append(el('h3',S[i]),el('div',s(k.seconds),'time'),el('div',mb(k.mb_shuffled)+' shuffled','facts'),el('span',i?`${Math.abs(d).toFixed(0)}% ${d>0?'slower':'faster'}`:'Starting point','tag '+(i?(d>0?'worse':'good'):'base')));
+ const t=el('div',null,'tasks');if(i<2){t.append('Rows per join task');for(const r of k.join_task_rows){const b=el('div');b.style.width=r/most*100+'%';b.title=r.toLocaleString('en-US')+' rows';t.append(b)}}else t.append('No shuffled join');c.append(t);$('skew').append(c)});
+const h=el('tr');['Version','Median time','All runs (seconds)','Read','Shuffled'].forEach(x=>{const c=el('th',x);c.scope='col';h.append(c)});$('table').append(h);
+[[R,N],[K,S]].forEach(([rows,names],j)=>rows.forEach((r,i)=>{const t=el('tr');t.append(el('td',(j?'Skew job: ':'Report: ')+names[i].toLowerCase()),el('td',s(r.seconds)),el('td',r.all_runs.join(', ')),el('td',mb(r.mb_read)),el('td',mb(r.mb_shuffled)));$('table').append(t)}));
+$('how').textContent=`Measured on ${D.measured} with ${D.machine}, on made-up data. Times are the median of ${D.repeats} runs after one warm-up run. Your times will differ.`;
+show(0);
+</script>
+</body>
+</html>
